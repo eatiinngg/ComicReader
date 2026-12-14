@@ -1,9 +1,12 @@
 /* ==========================================================================
-   Offline Comic Reader PWA - Service Worker
-   Cache-first app shell + JSZip CDN caching for full offline iOS PWA usage
+   Offline Comic Reader PWA - Service Worker (v2.1)
+   - Network-First for core app files (index.html, style.css, app.js, manifest)
+     so GitHub Pages updates appear automatically while staying 100% offline-ready.
+   - Cache-First for heavy static assets (icons, libarchive WASM, JSZip CDN).
    ========================================================================== */
 
-const CACHE_NAME = 'comic-reader-shell-v2';
+const APP_VERSION = 'v2.1';
+const CACHE_NAME = `comic-reader-shell-${APP_VERSION}`;
 
 const LOCAL_ASSETS = [
   './',
@@ -24,13 +27,21 @@ const EXTERNAL_ASSETS = [
   'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'
 ];
 
+function isNetworkFirstPath(pathname) {
+  return (
+    pathname.endsWith('/') ||
+    pathname.endsWith('/index.html') ||
+    pathname.endsWith('/app.js') ||
+    pathname.endsWith('/style.css') ||
+    pathname.endsWith('/manifest.json')
+  );
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    // Cache local app shell assets
     await cache.addAll(LOCAL_ASSETS);
 
-    // Pre-cache external CDN library (JSZip) with CORS so it works offline
     await Promise.allSettled(
       EXTERNAL_ASSETS.map(async (url) => {
         try {
@@ -40,7 +51,6 @@ self.addEventListener('install', (event) => {
             await cache.put(req, res);
           }
         } catch (err) {
-          // Non-fatal during install; runtime fetch will retry and cache
           console.warn('[SW] Pre-cache skipped for external asset:', url, err);
         }
       })
@@ -65,7 +75,6 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
 
-  // Only handle GET requests for http(s)
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
@@ -75,6 +84,34 @@ self.addEventListener('fetch', (event) => {
 
   if (!isSameOrigin && !isAllowedExternal) return;
 
+  // Network-First for core app shell & HTML navigations (auto-updates when online, instant offline fallback)
+  if (isSameOrigin && (request.mode === 'navigate' || isNetworkFirstPath(url.pathname))) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        const networkRes = await fetch(request, { cache: 'no-cache' });
+        if (networkRes && networkRes.ok) {
+          cache.put(request, networkRes.clone()).catch(() => {});
+          return networkRes;
+        }
+      } catch {
+        // Offline or network error -> fall back to cache below
+      }
+
+      const cached = await cache.match(request, { ignoreSearch: true });
+      if (cached) return cached;
+
+      if (request.mode === 'navigate') {
+        const fallback = await cache.match('./index.html') || await cache.match('./');
+        if (fallback) return fallback;
+      }
+
+      return fetch(request);
+    })());
+    return;
+  }
+
+  // Cache-First for heavy static assets (WASM, icons, pinned JSZip CDN)
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request, { ignoreSearch: isSameOrigin });
@@ -82,23 +119,14 @@ self.addEventListener('fetch', (event) => {
       return cached;
     }
 
-    try {
-      const fetchReq = isAllowedExternal
-        ? new Request(request.url, { mode: 'cors', credentials: 'omit' })
-        : request;
-      const networkRes = await fetch(fetchReq);
-      if (networkRes && (networkRes.ok || networkRes.type === 'opaque')) {
-        cache.put(request, networkRes.clone()).catch(() => {});
-      }
-      return networkRes;
-    } catch (err) {
-      // Offline navigation fallback to cached index.html
-      if (request.mode === 'navigate') {
-        const fallback = await cache.match('./index.html') || await cache.match('./');
-        if (fallback) return fallback;
-      }
-      throw err;
+    const fetchReq = isAllowedExternal
+      ? new Request(request.url, { mode: 'cors', credentials: 'omit' })
+      : request;
+    const networkRes = await fetch(fetchReq);
+    if (networkRes && (networkRes.ok || networkRes.type === 'opaque')) {
+      cache.put(request, networkRes.clone()).catch(() => {});
     }
+    return networkRes;
   })());
 });
 

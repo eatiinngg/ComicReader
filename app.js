@@ -10,6 +10,7 @@
   // CONSTANTS & UTILITIES
   // ========================================================================
 
+  const APP_VERSION = 'v2.1';
   const DB_NAME = 'OfflineComicReaderDB';
   const DB_VERSION = 1;
   const STORE_BOOKS = 'books';
@@ -641,7 +642,9 @@
     statPages: document.getElementById('stat-pages'),
     statComicsSize: document.getElementById('stat-comics-size'),
     statQuota: document.getElementById('stat-quota'),
+    statVersion: document.getElementById('stat-version'),
     statSw: document.getElementById('stat-sw'),
+    btnCheckUpdate: document.getElementById('btn-check-update'),
     btnClearAllBooks: document.getElementById('btn-clear-all-books'),
     btnResetSwCache: document.getElementById('btn-reset-sw-cache'),
 
@@ -1719,6 +1722,9 @@
     dom.statBooks.textContent = `${totalBooks} 本`;
     dom.statPages.textContent = `${totalPages} 頁`;
     dom.statComicsSize.textContent = formatBytes(totalBytes);
+    if (dom.statVersion) {
+      dom.statVersion.textContent = `${APP_VERSION}（支援 ZIP / 7Z / RAR）`;
+    }
 
     if (navigator.storage && typeof navigator.storage.estimate === 'function') {
       try {
@@ -1757,12 +1763,16 @@
     }
 
     try {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloading = false;
       const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
       state.swRegistration = reg;
 
       const updateStatus = () => {
         if (navigator.serviceWorker.controller || reg.active) {
-          dom.offlineStatus.textContent = navigator.onLine ? '離線快取已就緒' : '離線閱讀中';
+          dom.offlineStatus.textContent = navigator.onLine
+            ? `離線快取已就緒 · ${APP_VERSION}`
+            : `離線閱讀中 · ${APP_VERSION}`;
           dom.offlineStatus.classList.add('is-ready');
         } else {
           dom.offlineStatus.textContent = '正在建立離線快取…';
@@ -1770,9 +1780,21 @@
       };
 
       updateStatus();
-      navigator.serviceWorker.addEventListener('controllerchange', updateStatus);
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        updateStatus();
+        // Auto-reload once when upgrading from an older SW while on bookshelf
+        if (hadController && !reloading && !state.activeBook && !state.isImporting) {
+          reloading = true;
+          window.location.reload();
+        }
+      });
       window.addEventListener('online', updateStatus);
       window.addEventListener('offline', updateStatus);
+
+      // Proactively check for updates on launch when online
+      if (navigator.onLine) {
+        reg.update().catch(() => {});
+      }
     } catch (err) {
       console.warn('[SW] Registration skipped or failed:', err);
       dom.offlineStatus.textContent = '本機儲存模式';
@@ -1839,6 +1861,31 @@
     dom.btnStorageClose.addEventListener('click', closeStorageModal);
     dom.storageModal.addEventListener('click', (e) => {
       if (e.target === dom.storageModal) closeStorageModal();
+    });
+
+    dom.btnCheckUpdate.addEventListener('click', async () => {
+      closeStorageModal();
+      if (!navigator.onLine) {
+        showToast('目前為離線狀態，請連線後再檢查更新', { isError: true });
+        return;
+      }
+
+      showToast('正在檢查並套用最新版本…');
+      try {
+        if (state.swRegistration) {
+          await state.swRegistration.update();
+          if (state.swRegistration.waiting) {
+            state.swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+        }
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+      } catch (err) {
+        console.warn('[CheckUpdate] Warning:', err);
+      }
+      setTimeout(() => window.location.reload(), 300);
     });
 
     dom.btnClearAllBooks.addEventListener('click', async () => {
