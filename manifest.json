@@ -1,7 +1,7 @@
 {
   "name": "離線漫畫閱覽器",
   "short_name": "漫畫閱覽器",
-  "description": "專為 iPhone Safari 優化的本機離線漫畫閱覽器 PWA，支援 ZIP/CBZ、資料夾與多選圖片匯入",
+  "description": "專為 iPhone Safari 優化的本機離線漫畫閱覽器 PWA，支援 ZIP/CBZ/7Z/CB7/RAR/CBR、資料夾與多選圖片匯入",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

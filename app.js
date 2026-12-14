@@ -127,7 +127,7 @@
   }
 
   function stripArchiveExtension(filename) {
-    return String(filename || '未命名漫畫').replace(/\.(zip|cbz)$/i, '').trim() || '未命名漫畫';
+    return String(filename || '未命名漫畫').replace(/\.(zip|cbz|7z|cb7|rar|cbr)$/i, '').trim() || '未命名漫畫';
   }
 
   function formatBytes(bytes) {
@@ -151,22 +151,56 @@
     return Boolean(window.visualViewport && window.visualViewport.scale > 1.05);
   }
 
-  async function isZipFile(file) {
+  async function detectArchiveType(file) {
     const ext = getFileExtension(file.name);
-    if (ext === 'zip' || ext === 'cbz') return true;
-    // Fallback: inspect ZIP local file header magic bytes (PK\x03\x04 or PK\x05\x06)
+    if (ext === 'zip' || ext === 'cbz') return 'zip';
+    if (ext === '7z' || ext === 'cb7') return 'libarchive';
+    if (ext === 'rar' || ext === 'cbr') return 'libarchive';
+
+    // Fallback: inspect file magic bytes so files without extensions on iOS Files still work
     try {
-      const header = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-      return (
-        header.length >= 4 &&
-        header[0] === 0x50 &&
-        header[1] === 0x4b &&
-        (header[2] === 0x03 || header[2] === 0x05) &&
-        (header[3] === 0x04 || header[3] === 0x06)
-      );
+      const h = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+      // ZIP: PK\x03\x04 or PK\x05\x06
+      if (h.length >= 4 && h[0] === 0x50 && h[1] === 0x4b && (h[2] === 0x03 || h[2] === 0x05) && (h[3] === 0x04 || h[3] === 0x06)) {
+        return 'zip';
+      }
+      // 7z: 37 7A BC AF 27 1C
+      if (h.length >= 6 && h[0] === 0x37 && h[1] === 0x7a && h[2] === 0xbc && h[3] === 0xaf && h[4] === 0x27 && h[5] === 0x1c) {
+        return 'libarchive';
+      }
+      // RAR (v4/v5): Rar!\x1A\x07
+      if (h.length >= 6 && h[0] === 0x52 && h[1] === 0x61 && h[2] === 0x72 && h[3] === 0x21 && h[4] === 0x1a && h[5] === 0x07) {
+        return 'libarchive';
+      }
     } catch {
-      return false;
+      // Ignore read errors
     }
+    return null;
+  }
+
+  let libarchiveModulePromise = null;
+
+  async function getLibarchiveArchiveClass() {
+    if (!libarchiveModulePromise) {
+      // libarchive.js, worker-bundle.js, and libarchive.wasm live in the same folder,
+      // so worker-bundle.js resolves automatically via import.meta.url on any subpath.
+      libarchiveModulePromise = import('./vendor/libarchive/libarchive.js').then((mod) => mod.Archive);
+    }
+    return libarchiveModulePromise;
+  }
+
+  function flattenLibarchiveTree(node, prefix = '', out = []) {
+    if (!node || typeof node !== 'object') return out;
+    for (const [key, val] of Object.entries(node)) {
+      if (!val) continue;
+      const fullPath = prefix ? `${prefix}/${key}` : key;
+      if (val instanceof File || val instanceof Blob) {
+        out.push({ path: fullPath, file: val });
+      } else if (typeof val === 'object') {
+        flattenLibarchiveTree(val, fullPath, out);
+      }
+    }
+    return out;
   }
 
   /**
@@ -869,16 +903,197 @@
   }
 
   // ========================================================================
-  // IMPORT PIPELINE (ZIP/CBZ + FOLDER + MULTI-IMAGE)
+  // IMPORT PIPELINE (ZIP/CBZ + 7Z/CB7/RAR/CBR + FOLDER + MULTI-IMAGE)
   // ========================================================================
+
+  async function importZipArchive(file, prefix) {
+    if (typeof window.JSZip === 'undefined') {
+      throw new Error('JSZip 尚未載入完成，請確認網路連線後重新整理一次以建立離線快取');
+    }
+
+    let zip;
+    try {
+      zip = await window.JSZip.loadAsync(file);
+    } catch (err) {
+      console.error('[Import ZIP] JSZip loadAsync failed:', err);
+      showToast(`無法解壓「${file.name}」，檔案可能損毀或受密碼保護`, { isError: true });
+      return false;
+    }
+
+    const imageEntries = [];
+    zip.forEach((relativePath, entry) => {
+      if (!entry.dir && isValidComicImagePath(relativePath)) {
+        imageEntries.push({ path: relativePath, entry });
+      }
+    });
+
+    if (imageEntries.length === 0) {
+      showToast(`「${file.name}」內找不到支援的圖片格式`, { isError: true });
+      return false;
+    }
+
+    imageEntries.sort((a, b) => naturalPathCompare(a.path, b.path));
+
+    const bookId = generateBookId();
+    const title = stripArchiveExtension(file.name);
+    const totalPages = imageEntries.length;
+    let totalSizeBytes = 0;
+    let coverBlob = null;
+    let batch = [];
+
+    for (let i = 0; i < totalPages; i++) {
+      const item = imageEntries[i];
+      const pct = 5 + ((i + 1) / totalPages) * 90;
+      showProgress(
+        `${prefix}解壓並儲存「${title}」`,
+        `處理第 ${i + 1} / ${totalPages} 頁…`,
+        pct
+      );
+
+      const bytes = await item.entry.async('uint8array');
+      const mime = getMimeFromFilename(item.path);
+      const blob = new Blob([bytes], { type: mime });
+      totalSizeBytes += blob.size;
+
+      if (i === 0) {
+        coverBlob = await createCoverThumbnail(blob);
+      }
+
+      batch.push({
+        bookId,
+        pageIndex: i,
+        name: item.path,
+        blob
+      });
+
+      if (batch.length >= IDB_WRITE_BATCH_SIZE || i === totalPages - 1) {
+        await db.putPagesBatch(batch);
+        batch = [];
+        await yieldToUI();
+      }
+    }
+
+    showProgress(`${prefix}完成建立書櫃項目…`, title, 98);
+    const now = Date.now();
+    await db.putBook({
+      id: bookId,
+      title,
+      coverBlob,
+      totalPages,
+      currentPage: 0,
+      sizeBytes: totalSizeBytes,
+      createdAt: now,
+      lastReadAt: now
+    });
+
+    return true;
+  }
+
+  async function importLibarchiveFile(file, prefix) {
+    const title = stripArchiveExtension(file.name);
+    showProgress(`${prefix}載入 7z/RAR 解壓引擎…`, `準備解壓 ${file.name}`, 5);
+
+    let Archive;
+    try {
+      Archive = await getLibarchiveArchiveClass();
+    } catch (err) {
+      console.error('[Import 7z/RAR] Failed to load libarchive.js:', err);
+      showToast('無法載入 7z/RAR 解壓引擎，請確認網路連線後重新整理以建立離線快取', { isError: true, duration: 3800 });
+      return false;
+    }
+
+    let archive = null;
+    try {
+      showProgress(`${prefix}解析壓縮檔結構…`, `${file.name}（大檔解壓需數秒，請稍候）`, 12);
+      archive = await Archive.open(file);
+
+      let encrypted = false;
+      try {
+        encrypted = (await archive.hasEncryptedData()) === true;
+      } catch {
+        encrypted = false;
+      }
+      if (encrypted) {
+        showToast(`「${file.name}」有密碼保護，目前不支援加密壓縮檔`, { isError: true, duration: 3600 });
+        return false;
+      }
+
+      showProgress(`${prefix}正在解壓「${title}」…`, 'WebAssembly 背景解壓中，請勿關閉頁面…', 25);
+      const extractedTree = await archive.extractFiles();
+      const rawEntries = flattenLibarchiveTree(extractedTree);
+
+      const imageEntries = rawEntries.filter((item) => isValidComicImagePath(item.path));
+      if (imageEntries.length === 0) {
+        showToast(`「${file.name}」內找不到支援的圖片格式`, { isError: true });
+        return false;
+      }
+
+      imageEntries.sort((a, b) => naturalPathCompare(a.path, b.path));
+
+      const bookId = generateBookId();
+      const totalPages = imageEntries.length;
+      let totalSizeBytes = 0;
+      let coverBlob = null;
+      let batch = [];
+
+      for (let i = 0; i < totalPages; i++) {
+        const item = imageEntries[i];
+        const pct = 45 + ((i + 1) / totalPages) * 52;
+        showProgress(
+          `${prefix}儲存「${title}」`,
+          `寫入第 ${i + 1} / ${totalPages} 頁…`,
+          pct
+        );
+
+        const mime = getMimeFromFilename(item.path);
+        const blob = item.file.type === mime ? item.file : new Blob([item.file], { type: mime });
+        totalSizeBytes += blob.size;
+
+        if (i === 0) {
+          coverBlob = await createCoverThumbnail(blob);
+        }
+
+        batch.push({
+          bookId,
+          pageIndex: i,
+          name: item.path,
+          blob
+        });
+
+        if (batch.length >= IDB_WRITE_BATCH_SIZE || i === totalPages - 1) {
+          await db.putPagesBatch(batch);
+          batch = [];
+          await yieldToUI();
+        }
+      }
+
+      showProgress(`${prefix}完成建立書櫃項目…`, title, 98);
+      const now = Date.now();
+      await db.putBook({
+        id: bookId,
+        title,
+        coverBlob,
+        totalPages,
+        currentPage: 0,
+        sizeBytes: totalSizeBytes,
+        createdAt: now,
+        lastReadAt: now
+      });
+
+      return true;
+    } catch (err) {
+      console.error('[Import 7z/RAR] Extraction error:', err);
+      showToast(`解壓「${file.name}」失敗：檔案可能損毀、加密或超出 Safari 記憶體上限`, { isError: true, duration: 4000 });
+      return false;
+    } finally {
+      if (archive) {
+        await archive.close().catch(() => {});
+      }
+    }
+  }
 
   async function handleArchiveFiles(fileList) {
     if (state.isImporting || !fileList || fileList.length === 0) return;
-
-    if (typeof window.JSZip === 'undefined') {
-      showToast('JSZip 尚未載入完成，請確認網路連線後重新整理一次以建立離線快取', { isError: true, duration: 3600 });
-      return;
-    }
 
     const files = Array.from(fileList);
     state.isImporting = true;
@@ -888,91 +1103,22 @@
       for (let fIdx = 0; fIdx < files.length; fIdx++) {
         const file = files[fIdx];
         const prefix = files.length > 1 ? `(${fIdx + 1}/${files.length}) ` : '';
-        showProgress(`${prefix}解析壓縮檔…`, `讀取 ${file.name}`, 2);
+        showProgress(`${prefix}檢查壓縮檔格式…`, `讀取 ${file.name}`, 2);
 
-        const validZip = await isZipFile(file);
-        if (!validZip) {
-          showToast(`略過非 ZIP/CBZ 檔案：${file.name}`, { isError: true });
+        const archiveType = await detectArchiveType(file);
+        if (!archiveType) {
+          showToast(`略過不支援的檔案：${file.name}（支援 zip/cbz/7z/cb7/rar/cbr）`, { isError: true });
           continue;
         }
 
-        let zip;
-        try {
-          zip = await window.JSZip.loadAsync(file);
-        } catch (err) {
-          console.error('[Import Archive] JSZip loadAsync failed:', err);
-          showToast(`無法解壓「${file.name}」，檔案可能損毀或受密碼保護`, { isError: true });
-          continue;
+        let ok = false;
+        if (archiveType === 'zip') {
+          ok = await importZipArchive(file, prefix);
+        } else {
+          ok = await importLibarchiveFile(file, prefix);
         }
 
-        const imageEntries = [];
-        zip.forEach((relativePath, entry) => {
-          if (!entry.dir && isValidComicImagePath(relativePath)) {
-            imageEntries.push({ path: relativePath, entry });
-          }
-        });
-
-        if (imageEntries.length === 0) {
-          showToast(`「${file.name}」內找不到支援的圖片格式`, { isError: true });
-          continue;
-        }
-
-        // Natural sort by full path + filename (merges nested subfolders sequentially)
-        imageEntries.sort((a, b) => naturalPathCompare(a.path, b.path));
-
-        const bookId = generateBookId();
-        const title = stripArchiveExtension(file.name);
-        const totalPages = imageEntries.length;
-        let totalSizeBytes = 0;
-        let coverBlob = null;
-        let batch = [];
-
-        for (let i = 0; i < totalPages; i++) {
-          const item = imageEntries[i];
-          const pct = 5 + ((i + 1) / totalPages) * 90;
-          showProgress(
-            `${prefix}解壓並儲存「${title}」`,
-            `處理第 ${i + 1} / ${totalPages} 頁…`,
-            pct
-          );
-
-          const bytes = await item.entry.async('uint8array');
-          const mime = getMimeFromFilename(item.path);
-          const blob = new Blob([bytes], { type: mime });
-          totalSizeBytes += blob.size;
-
-          if (i === 0) {
-            coverBlob = await createCoverThumbnail(blob);
-          }
-
-          batch.push({
-            bookId,
-            pageIndex: i,
-            name: item.path,
-            blob
-          });
-
-          if (batch.length >= IDB_WRITE_BATCH_SIZE || i === totalPages - 1) {
-            await db.putPagesBatch(batch);
-            batch = [];
-            await yieldToUI();
-          }
-        }
-
-        showProgress(`${prefix}完成建立書櫃項目…`, title, 98);
-        const now = Date.now();
-        await db.putBook({
-          id: bookId,
-          title,
-          coverBlob,
-          totalPages,
-          currentPage: 0,
-          sizeBytes: totalSizeBytes,
-          createdAt: now,
-          lastReadAt: now
-        });
-
-        importedCount += 1;
+        if (ok) importedCount += 1;
       }
 
       if (importedCount > 0) {

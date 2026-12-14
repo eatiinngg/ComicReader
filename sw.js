@@ -3,7 +3,7 @@
    Cache-first app shell + JSZip CDN caching for full offline iOS PWA usage
    ========================================================================== */
 
-const CACHE_NAME = 'comic-reader-shell-v1';
+const CACHE_NAME = 'comic-reader-shell-v2';
 
 const LOCAL_ASSETS = [
   './',
@@ -14,7 +14,10 @@ const LOCAL_ASSETS = [
   './icons/icon.svg',
   './icons/icon-180.png',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './vendor/libarchive/libarchive.js',
+  './vendor/libarchive/worker-bundle.js',
+  './vendor/libarchive/libarchive.wasm'
 ];
 
 const EXTERNAL_ASSETS = [
