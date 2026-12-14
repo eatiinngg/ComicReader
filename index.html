@@ -153,6 +153,12 @@
         <button id="btn-toggle-mode" class="hud-chip hud-chip-accent" type="button" aria-label="切換閱讀模式">
           單頁
         </button>
+        <button id="btn-reader-options" class="hud-icon-btn" type="button" aria-label="顯示與護眼設定" title="顯示與封面設定">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -171,6 +177,13 @@
       <!-- Webtoon (Vertical Scroll) Mode Container -->
       <div id="webtoon-stage" class="webtoon-stage hidden" aria-label="條漫垂直捲動區域"></div>
     </main>
+
+    <!-- Zero-cost Pure CSS Night Dimmer & Warm Eye-Care Overlays -->
+    <div id="reader-dim-overlay" class="reader-filter-overlay" aria-hidden="true"></div>
+    <div id="reader-warm-overlay" class="reader-filter-overlay reader-warm-overlay hidden" aria-hidden="true"></div>
+
+    <!-- Minimal Corner Page Counter (visible when HUD is hidden, toggleable) -->
+    <div id="reader-corner-badge" class="reader-corner-badge hidden" aria-hidden="true">1 / 1</div>
 
     <!-- Bottom Immersive HUD Bar -->
     <footer id="reader-bottom-bar" class="reader-hud reader-bottom-bar">
@@ -257,7 +270,7 @@
         </div>
         <div class="stat-row">
           <span class="stat-label">App 版本</span>
-          <span id="stat-version" class="stat-value">v2.1</span>
+          <span id="stat-version" class="stat-value">v2.2</span>
         </div>
         <div class="stat-row">
           <span class="stat-label">離線 Service Worker</span>
@@ -282,6 +295,61 @@
         <button id="btn-confirm-cancel" class="modal-btn modal-btn-ghost" type="button">取消</button>
         <button id="btn-confirm-ok" class="modal-btn modal-btn-danger" type="button">確認刪除</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Reader Display & Book Options Bottom Sheet -->
+  <div id="reader-options-modal" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reader-options-heading">
+    <div class="sheet-card">
+      <div class="modal-head-row">
+        <h3 id="reader-options-heading" class="modal-title">閱讀顯示與本書設定</h3>
+        <button id="btn-reader-options-close" class="banner-close" type="button" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="option-group">
+        <div class="option-row-col">
+          <div class="option-label-row">
+            <span class="option-label">深夜畫面亮度</span>
+            <span id="brightness-value" class="option-value">100%</span>
+          </div>
+          <input id="brightness-slider" class="page-slider" type="range" min="30" max="100" step="5" value="100" aria-label="深夜畫面亮度">
+        </div>
+
+        <label class="option-toggle-row" for="toggle-warm-filter">
+          <span class="option-text">
+            <span class="option-label">護眼暖色濾鏡</span>
+            <span class="option-hint">降低刺眼藍光，適合深夜閱讀</span>
+          </span>
+          <input id="toggle-warm-filter" class="ios-switch" type="checkbox">
+        </label>
+
+        <label class="option-toggle-row" for="toggle-corner-badge">
+          <span class="option-text">
+            <span class="option-label">常駐極簡頁碼角標</span>
+            <span class="option-hint">隱藏工具列時在右下角淡顯示頁數</span>
+          </span>
+          <input id="toggle-corner-badge" class="ios-switch" type="checkbox" checked>
+        </label>
+      </div>
+
+      <div class="sheet-actions">
+        <button id="btn-set-current-cover" class="modal-btn modal-btn-primary" type="button">將目前頁面設為本書封面</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bookshelf Book Action Sheet (Favorite / Rename / Delete) -->
+  <div id="book-sheet-modal" class="sheet-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="book-sheet-title">
+    <div class="sheet-card">
+      <div class="sheet-book-header">
+        <h3 id="book-sheet-title" class="sheet-book-title">書名</h3>
+      </div>
+      <div class="sheet-menu">
+        <button id="btn-sheet-favorite" class="sheet-menu-item" type="button">★ 釘選為最愛</button>
+        <button id="btn-sheet-rename" class="sheet-menu-item" type="button">✎ 重新命名書本</button>
+        <button id="btn-sheet-delete" class="sheet-menu-item sheet-menu-danger" type="button">🗑 刪除此漫畫</button>
+      </div>
+      <button id="btn-sheet-cancel" class="modal-btn modal-btn-ghost sheet-cancel-btn" type="button">取消</button>
     </div>
   </div>
 

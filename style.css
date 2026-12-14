@@ -412,7 +412,36 @@ button {
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.book-delete-btn {
+.book-fav-btn {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: rgba(11, 12, 18, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+  transition: transform 0.14s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.book-fav-btn:active {
+  transform: scale(0.9);
+}
+
+.book-fav-btn.is-fav {
+  color: var(--gold);
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(24, 20, 12, 0.82);
+}
+
+.book-more-btn {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -428,13 +457,12 @@ button {
   align-items: center;
   justify-content: center;
   z-index: 3;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, transform 0.12s ease;
 }
 
-.book-delete-btn:hover,
-.book-delete-btn:active {
-  background: rgba(239, 68, 68, 0.88);
-  color: #ffffff;
+.book-more-btn:active {
+  transform: scale(0.92);
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .book-info {
@@ -600,6 +628,63 @@ button {
   background: var(--accent-soft);
   border-color: rgba(129, 140, 248, 0.42);
   color: #c7d2fe;
+}
+
+.hud-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hud-icon-btn:active {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* Pure CSS Night Dimmer & Warm Eye-Care Overlays (below HUD, above comic images) */
+.reader-filter-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0);
+  transition: background-color 0.14s ease, opacity 0.2s ease;
+}
+
+.reader-warm-overlay {
+  z-index: 46;
+  background: rgba(255, 166, 56, 0.16);
+  mix-blend-mode: multiply;
+}
+
+/* Minimal Corner Page Counter (shown when HUD is hidden & toggle is ON) */
+.reader-corner-badge {
+  position: fixed;
+  right: max(12px, var(--safe-right));
+  bottom: max(10px, var(--safe-bottom));
+  z-index: 50;
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(9, 11, 18, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(243, 244, 246, 0.72);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  transition: opacity 0.22s ease;
+}
+
+/* Only show corner badge when HUD is hidden so it never overlaps bottom bar */
+.reader-view:not(.hud-hidden) .reader-corner-badge {
+  opacity: 0;
 }
 
 /* Bottom HUD Bar */
@@ -981,6 +1066,197 @@ button {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* Bottom Sheets (iOS Action Sheet & Reader Options) */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 105;
+  background: rgba(5, 6, 10, 0.68);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px max(12px, var(--safe-right)) max(14px, var(--safe-bottom)) max(12px, var(--safe-left));
+}
+
+.sheet-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: 18px 18px 16px;
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.55);
+  animation: sheetUp 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes sheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.option-group {
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 4px 14px;
+  margin-bottom: 14px;
+}
+
+.option-row-col {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.option-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.option-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.option-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-hover);
+  font-variant-numeric: tabular-nums;
+}
+
+.option-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.option-toggle-row:last-child {
+  border-bottom: none;
+}
+
+.option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.option-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Native iOS-style Switch */
+.ios-switch {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.ios-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ios-switch:checked {
+  background: var(--accent);
+}
+
+.ios-switch:checked::after {
+  transform: translateX(20px);
+}
+
+.sheet-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sheet-book-header {
+  padding-bottom: 12px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sheet-book-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.sheet-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sheet-menu-item {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 14.5px;
+  font-weight: 600;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sheet-menu-item:active {
+  background: #272e44;
+}
+
+.sheet-menu-danger {
+  background: var(--danger-soft);
+  border-color: rgba(239, 68, 68, 0.32);
+  color: #fca5a5;
+}
+
+.sheet-cancel-btn {
+  width: 100%;
 }
 
 /* Spinner */

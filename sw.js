@@ -5,7 +5,7 @@
    - Cache-First for heavy static assets (icons, libarchive WASM, JSZip CDN).
    ========================================================================== */
 
-const APP_VERSION = 'v2.1';
+const APP_VERSION = 'v2.2';
 const CACHE_NAME = `comic-reader-shell-${APP_VERSION}`;
 
 const LOCAL_ASSETS = [

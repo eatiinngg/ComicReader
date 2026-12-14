@@ -10,7 +10,7 @@
   // CONSTANTS & UTILITIES
   // ========================================================================
 
-  const APP_VERSION = 'v2.1';
+  const APP_VERSION = 'v2.2';
   const DB_NAME = 'OfflineComicReaderDB';
   const DB_VERSION = 1;
   const STORE_BOOKS = 'books';
@@ -293,7 +293,11 @@
         const req = tx.objectStore(STORE_BOOKS).getAll();
         req.onsuccess = () => {
           const list = req.result || [];
-          list.sort((a, b) => (b.lastReadAt || b.createdAt || 0) - (a.lastReadAt || a.createdAt || 0));
+          list.sort((a, b) => {
+            const favDiff = (b.isFavorite ? 1 : 0) - (a.isFavorite ? 1 : 0);
+            if (favDiff !== 0) return favDiff;
+            return (b.lastReadAt || b.createdAt || 0) - (a.lastReadAt || a.createdAt || 0);
+          });
           resolve(list);
         };
         req.onerror = () => reject(req.error);
@@ -341,6 +345,23 @@
         const req = tx.objectStore(STORE_PAGES).get([bookId, pageIndex]);
         req.onsuccess = () => resolve(req.result ? req.result.blob : null);
         req.onerror = () => reject(req.error);
+      });
+    }
+
+    async updateBookFields(bookId, fields) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_BOOKS, 'readwrite');
+        const store = tx.objectStore(STORE_BOOKS);
+        const getReq = store.get(bookId);
+        getReq.onsuccess = () => {
+          const book = getReq.result;
+          if (!book) return;
+          Object.assign(book, fields);
+          store.put(book);
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
       });
     }
 
@@ -569,9 +590,15 @@
     books: [],
     coverUrls: new Map(), // bookId -> objectURL
     activeBook: null,
+    sheetBook: null,
     currentPage: 0, // 0-based
+    defaultReadingMode: 'single',
+    defaultReadingDirection: 'rtl',
     readingMode: 'single', // 'single' | 'webtoon'
     readingDirection: 'rtl', // 'rtl' (日漫右翻) | 'ltr' (美漫左翻)
+    readerBrightness: 100, // 30..100
+    readerWarmFilter: false,
+    showCornerBadge: true,
     hudVisible: true,
     isImporting: false,
     progressSaveTimer: null,
@@ -610,11 +637,15 @@
     readerBookTitle: document.getElementById('reader-book-title'),
     btnToggleDirection: document.getElementById('btn-toggle-direction'),
     btnToggleMode: document.getElementById('btn-toggle-mode'),
+    btnReaderOptions: document.getElementById('btn-reader-options'),
     readerStage: document.getElementById('reader-stage'),
     singleStage: document.getElementById('single-stage'),
     singlePageImg: document.getElementById('single-page-img'),
     singleLoader: document.getElementById('single-loader'),
     webtoonStage: document.getElementById('webtoon-stage'),
+    readerDimOverlay: document.getElementById('reader-dim-overlay'),
+    readerWarmOverlay: document.getElementById('reader-warm-overlay'),
+    readerCornerBadge: document.getElementById('reader-corner-badge'),
     readerPageCounter: document.getElementById('reader-page-counter'),
     readerPercent: document.getElementById('reader-percent'),
     btnPrevStep: document.getElementById('btn-prev-step'),
@@ -630,10 +661,28 @@
 
     // Title Modal
     titleModal: document.getElementById('title-modal'),
+    titleModalHeading: document.getElementById('title-modal-heading'),
     titleModalSub: document.getElementById('title-modal-sub'),
     titleInput: document.getElementById('title-input'),
     btnTitleCancel: document.getElementById('btn-title-cancel'),
     btnTitleConfirm: document.getElementById('btn-title-confirm'),
+
+    // Reader Options Sheet
+    readerOptionsModal: document.getElementById('reader-options-modal'),
+    btnReaderOptionsClose: document.getElementById('btn-reader-options-close'),
+    brightnessValue: document.getElementById('brightness-value'),
+    brightnessSlider: document.getElementById('brightness-slider'),
+    toggleWarmFilter: document.getElementById('toggle-warm-filter'),
+    toggleCornerBadge: document.getElementById('toggle-corner-badge'),
+    btnSetCurrentCover: document.getElementById('btn-set-current-cover'),
+
+    // Book Action Sheet
+    bookSheetModal: document.getElementById('book-sheet-modal'),
+    bookSheetTitle: document.getElementById('book-sheet-title'),
+    btnSheetFavorite: document.getElementById('btn-sheet-favorite'),
+    btnSheetRename: document.getElementById('btn-sheet-rename'),
+    btnSheetDelete: document.getElementById('btn-sheet-delete'),
+    btnSheetCancel: document.getElementById('btn-sheet-cancel'),
 
     // Storage Modal
     storageModal: document.getElementById('storage-modal'),
@@ -715,10 +764,12 @@
     });
   }
 
-  function promptBookTitle(defaultTitle, imageCount) {
+  function promptTextDialog({ heading, sub, defaultValue, confirmText = '確認' }) {
     return new Promise((resolve) => {
-      dom.titleModalSub.textContent = `已選取 ${imageCount} 張圖片（依檔名自然排序），請輸入書名：`;
-      dom.titleInput.value = defaultTitle;
+      dom.titleModalHeading.textContent = heading;
+      dom.titleModalSub.textContent = sub;
+      dom.btnTitleConfirm.textContent = confirmText;
+      dom.titleInput.value = defaultValue;
       dom.titleModal.classList.remove('hidden');
       setTimeout(() => {
         dom.titleInput.focus();
@@ -736,7 +787,7 @@
 
       const onConfirm = () => {
         const val = dom.titleInput.value.trim();
-        cleanup(val || defaultTitle);
+        cleanup(val || defaultValue);
       };
       const onCancel = () => cleanup(null);
       const onKeydown = (e) => {
@@ -751,6 +802,15 @@
       dom.btnTitleCancel.addEventListener('click', onCancel);
       dom.titleInput.addEventListener('keydown', onKeydown);
       dom.titleModal.addEventListener('click', onBackdrop);
+    });
+  }
+
+  function promptBookTitle(defaultTitle, imageCount) {
+    return promptTextDialog({
+      heading: '為這本漫畫命名',
+      sub: `已選取 ${imageCount} 張圖片（依檔名自然排序），請輸入書名：`,
+      defaultValue: defaultTitle,
+      confirmText: '開始匯入'
     });
   }
 
@@ -842,18 +902,31 @@
       track.appendChild(fill);
       coverWrap.appendChild(track);
 
-      // Delete button
-      const delBtn = document.createElement('button');
-      delBtn.className = 'book-delete-btn';
-      delBtn.type = 'button';
-      delBtn.setAttribute('aria-label', `刪除 ${book.title}`);
-      delBtn.title = '刪除此書';
-      delBtn.innerHTML = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>`;
-      delBtn.addEventListener('click', (e) => {
+      // Favorite Star button (top-left)
+      const favBtn = document.createElement('button');
+      favBtn.className = `book-fav-btn${book.isFavorite ? ' is-fav' : ''}`;
+      favBtn.type = 'button';
+      favBtn.setAttribute('aria-label', book.isFavorite ? `取消收藏 ${book.title}` : `收藏 ${book.title}`);
+      favBtn.title = book.isFavorite ? '取消最愛' : '釘選最愛';
+      favBtn.innerHTML = `<svg viewBox="0 0 24 24" width="15" height="15" fill="${book.isFavorite ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`;
+      favBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        handleDeleteBook(book);
+        handleToggleFavorite(book);
       });
-      coverWrap.appendChild(delBtn);
+      coverWrap.appendChild(favBtn);
+
+      // More actions button (top-right: Favorite / Rename / Delete)
+      const moreBtn = document.createElement('button');
+      moreBtn.className = 'book-more-btn';
+      moreBtn.type = 'button';
+      moreBtn.setAttribute('aria-label', `管理 ${book.title}`);
+      moreBtn.title = '更多操作';
+      moreBtn.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>`;
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openBookActionSheet(book);
+      });
+      coverWrap.appendChild(moreBtn);
 
       // Info section
       const info = document.createElement('div');
@@ -885,6 +958,49 @@
     }
 
     dom.booksGrid.appendChild(frag);
+  }
+
+  function openBookActionSheet(book) {
+    state.sheetBook = book;
+    dom.bookSheetTitle.textContent = book.title;
+    dom.btnSheetFavorite.textContent = book.isFavorite ? '☆ 取消最愛釘選' : '★ 釘選為最愛';
+    dom.bookSheetModal.classList.remove('hidden');
+  }
+
+  function closeBookActionSheet() {
+    dom.bookSheetModal.classList.add('hidden');
+    state.sheetBook = null;
+  }
+
+  async function handleToggleFavorite(book) {
+    const nextFav = !book.isFavorite;
+    try {
+      await db.updateBookFields(book.id, { isFavorite: nextFav });
+      showToast(nextFav ? `已將「${book.title}」釘選到最前` : '已取消最愛釘選');
+      await refreshBookshelf();
+    } catch (err) {
+      console.error('[Favorite] Failed:', err);
+      showToast('更新收藏狀態失敗', { isError: true });
+    }
+  }
+
+  async function handleRenameBook(book) {
+    const nextTitle = await promptTextDialog({
+      heading: '重新命名書本',
+      sub: '請輸入新的漫畫名稱：',
+      defaultValue: book.title,
+      confirmText: '儲存名稱'
+    });
+    if (!nextTitle || nextTitle === book.title) return;
+
+    try {
+      await db.updateBookFields(book.id, { title: nextTitle });
+      showToast('書名已更新');
+      await refreshBookshelf();
+    } catch (err) {
+      console.error('[Rename] Failed:', err);
+      showToast('重新命名失敗', { isError: true });
+    }
   }
 
   async function handleDeleteBook(book) {
@@ -1246,6 +1362,8 @@
 
     state.activeBook = book;
     state.currentPage = Math.max(0, Math.min(book.totalPages - 1, book.currentPage || 0));
+    state.readingMode = book.readingMode || state.defaultReadingMode;
+    state.readingDirection = book.readingDirection || state.defaultReadingDirection;
     state.hudVisible = true;
 
     // Push history entry so iOS swipe-back returns cleanly to bookshelf
@@ -1264,12 +1382,14 @@
     dom.pageSlider.max = String(book.totalPages);
     dom.pageSlider.value = String(state.currentPage + 1);
 
+    applyReaderDisplayFilters();
     updateReaderHudLabels();
     setupReaderModeView();
   }
 
   async function closeReader({ fromPopState = false } = {}) {
     if (!state.activeBook) return;
+    closeReaderOptionsSheet();
 
     // Persist latest progress immediately before closing
     flushProgressSave();
@@ -1308,11 +1428,60 @@
 
     dom.readerPageCounter.textContent = `${displayPage} / ${total}`;
     dom.readerPercent.textContent = `${pct}%`;
+    dom.readerCornerBadge.textContent = `${displayPage} / ${total}`;
+    dom.readerCornerBadge.classList.toggle('hidden', !state.showCornerBadge);
     dom.pageSlider.value = String(displayPage);
 
     dom.btnToggleMode.textContent = state.readingMode === 'webtoon' ? '條漫' : '單頁';
     dom.btnToggleDirection.textContent = state.readingDirection === 'rtl' ? '日漫右翻' : '美漫左翻';
     dom.btnToggleDirection.classList.toggle('hidden', state.readingMode === 'webtoon');
+  }
+
+  function applyReaderDisplayFilters() {
+    const clamped = Math.max(30, Math.min(100, Number(state.readerBrightness) || 100));
+    state.readerBrightness = clamped;
+    const dimOpacity = (100 - clamped) / 100;
+    dom.readerDimOverlay.style.backgroundColor = `rgba(0, 0, 0, ${dimOpacity.toFixed(2)})`;
+    dom.readerWarmOverlay.classList.toggle('hidden', !state.readerWarmFilter);
+    dom.readerCornerBadge.classList.toggle('hidden', !state.showCornerBadge);
+
+    dom.brightnessSlider.value = String(clamped);
+    dom.brightnessValue.textContent = `${clamped}%`;
+    dom.toggleWarmFilter.checked = Boolean(state.readerWarmFilter);
+    dom.toggleCornerBadge.checked = Boolean(state.showCornerBadge);
+  }
+
+  function openReaderOptionsSheet() {
+    if (!state.activeBook) return;
+    applyReaderDisplayFilters();
+    dom.btnSetCurrentCover.textContent = `將第 ${state.currentPage + 1} 頁設為本書封面`;
+    dom.readerOptionsModal.classList.remove('hidden');
+  }
+
+  function closeReaderOptionsSheet() {
+    dom.readerOptionsModal.classList.add('hidden');
+  }
+
+  async function handleSetCurrentPageAsCover() {
+    if (!state.activeBook) return;
+    const bookId = state.activeBook.id;
+    const pageIdx = state.currentPage;
+
+    closeReaderOptionsSheet();
+    try {
+      const blob = await db.getPageBlob(bookId, pageIdx);
+      if (!blob) {
+        showToast('無法讀取目前頁面圖片', { isError: true });
+        return;
+      }
+      const coverBlob = await createCoverThumbnail(blob);
+      await db.updateBookFields(bookId, { coverBlob });
+      state.activeBook.coverBlob = coverBlob;
+      showToast(`已將第 ${pageIdx + 1} 頁設為本書封面！`);
+    } catch (err) {
+      console.error('[SetCover] Failed:', err);
+      showToast('設定封面失敗', { isError: true });
+    }
   }
 
   function setHudVisible(visible) {
@@ -1928,24 +2097,92 @@
     });
 
     // Reader controls
-    dom.btnBack.addEventListener('click', () => closeReader());
+    dom.btnBack.addEventListener('click', () => {
+      closeReaderOptionsSheet();
+      closeReader();
+    });
 
     dom.btnToggleMode.addEventListener('click', async () => {
       state.readingMode = state.readingMode === 'single' ? 'webtoon' : 'single';
+      state.defaultReadingMode = state.readingMode;
+      if (state.activeBook) {
+        state.activeBook.readingMode = state.readingMode;
+        db.updateBookFields(state.activeBook.id, { readingMode: state.readingMode }).catch(() => {});
+      }
       await db.setSetting('readingMode', state.readingMode).catch(() => {});
       setupReaderModeView();
-      showToast(state.readingMode === 'webtoon' ? '已切換為條漫連續捲動模式' : '已切換為單頁翻頁模式');
+      showToast(state.readingMode === 'webtoon' ? '已切換為條漫模式（本書已記住）' : '已切換為單頁模式（本書已記住）');
     });
 
     dom.btnToggleDirection.addEventListener('click', async () => {
       state.readingDirection = state.readingDirection === 'rtl' ? 'ltr' : 'rtl';
+      state.defaultReadingDirection = state.readingDirection;
+      if (state.activeBook) {
+        state.activeBook.readingDirection = state.readingDirection;
+        db.updateBookFields(state.activeBook.id, { readingDirection: state.readingDirection }).catch(() => {});
+      }
       await db.setSetting('readingDirection', state.readingDirection).catch(() => {});
       updateReaderHudLabels();
       showToast(
         state.readingDirection === 'rtl'
-          ? '日漫右翻（點左側／向右滑看下一頁）'
-          : '美漫左翻（點右側／向左滑看下一頁）'
+          ? '日漫右翻（本書已記住）'
+          : '美漫左翻（本書已記住）'
       );
+    });
+
+    // Reader options bottom sheet (Brightness, Warm Filter, Corner Badge, Set Cover)
+    dom.btnReaderOptions.addEventListener('click', openReaderOptionsSheet);
+    dom.btnReaderOptionsClose.addEventListener('click', closeReaderOptionsSheet);
+    dom.readerOptionsModal.addEventListener('click', (e) => {
+      if (e.target === dom.readerOptionsModal) closeReaderOptionsSheet();
+    });
+
+    dom.brightnessSlider.addEventListener('input', (e) => {
+      state.readerBrightness = Number(e.target.value) || 100;
+      applyReaderDisplayFilters();
+    });
+
+    dom.brightnessSlider.addEventListener('change', (e) => {
+      state.readerBrightness = Number(e.target.value) || 100;
+      db.setSetting('readerBrightness', state.readerBrightness).catch(() => {});
+    });
+
+    dom.toggleWarmFilter.addEventListener('change', (e) => {
+      state.readerWarmFilter = Boolean(e.target.checked);
+      applyReaderDisplayFilters();
+      db.setSetting('readerWarmFilter', state.readerWarmFilter).catch(() => {});
+    });
+
+    dom.toggleCornerBadge.addEventListener('change', (e) => {
+      state.showCornerBadge = Boolean(e.target.checked);
+      applyReaderDisplayFilters();
+      db.setSetting('showCornerBadge', state.showCornerBadge).catch(() => {});
+    });
+
+    dom.btnSetCurrentCover.addEventListener('click', handleSetCurrentPageAsCover);
+
+    // Bookshelf book action sheet
+    dom.btnSheetCancel.addEventListener('click', closeBookActionSheet);
+    dom.bookSheetModal.addEventListener('click', (e) => {
+      if (e.target === dom.bookSheetModal) closeBookActionSheet();
+    });
+
+    dom.btnSheetFavorite.addEventListener('click', () => {
+      const target = state.sheetBook;
+      closeBookActionSheet();
+      if (target) handleToggleFavorite(target);
+    });
+
+    dom.btnSheetRename.addEventListener('click', () => {
+      const target = state.sheetBook;
+      closeBookActionSheet();
+      if (target) handleRenameBook(target);
+    });
+
+    dom.btnSheetDelete.addEventListener('click', () => {
+      const target = state.sheetBook;
+      closeBookActionSheet();
+      if (target) handleDeleteBook(target);
     });
 
     dom.btnPrevStep.addEventListener('click', () => stepPage(-1));
@@ -1958,6 +2195,7 @@
       const total = state.activeBook.totalPages;
       const displayPage = targetIdx + 1;
       dom.readerPageCounter.textContent = `${displayPage} / ${total}`;
+      dom.readerCornerBadge.textContent = `${displayPage} / ${total}`;
       dom.readerPercent.textContent = `${Math.round((displayPage / total) * 100)}%`;
 
       if (state.readingMode === 'single') {
@@ -1979,7 +2217,11 @@
     window.addEventListener('keydown', (e) => {
       if (!state.activeBook) return;
       if (e.key === 'Escape') {
-        closeReader();
+        if (!dom.readerOptionsModal.classList.contains('hidden')) {
+          closeReaderOptionsSheet();
+        } else {
+          closeReader();
+        }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         stepPage(state.readingDirection === 'rtl' ? 1 : -1);
@@ -2017,14 +2259,20 @@
   async function init() {
     try {
       await db.open();
-      state.readingMode = await db.getSetting('readingMode', 'single');
-      state.readingDirection = await db.getSetting('readingDirection', 'rtl');
+      state.defaultReadingMode = await db.getSetting('readingMode', 'single');
+      state.defaultReadingDirection = await db.getSetting('readingDirection', 'rtl');
+      state.readingMode = state.defaultReadingMode;
+      state.readingDirection = state.defaultReadingDirection;
+      state.readerBrightness = await db.getSetting('readerBrightness', 100);
+      state.readerWarmFilter = await db.getSetting('readerWarmFilter', false);
+      state.showCornerBadge = await db.getSetting('showCornerBadge', true);
     } catch (err) {
       console.error('[Init] DB init failed:', err);
       showToast('本機資料庫初始化失敗，請確認未處於私密瀏覽模式', { isError: true, duration: 4000 });
     }
 
     bindEvents();
+    applyReaderDisplayFilters();
     setupIosInstallHint();
     await refreshBookshelf();
     registerServiceWorker();
