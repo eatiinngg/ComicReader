@@ -1,0 +1,33 @@
+{
+  "name": "離線漫畫閱覽器",
+  "short_name": "漫畫閱覽器",
+  "description": "專為 iPhone Safari 優化的本機離線漫畫閱覽器 PWA，支援 ZIP/CBZ、資料夾與多選圖片匯入",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0c10",
+  "theme_color": "#0b0c10",
+  "lang": "zh-Hant",
+  "categories": ["books", "entertainment", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

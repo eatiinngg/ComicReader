@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1a1f36"/>
+      <stop offset="55%" stop-color="#121524"/>
+      <stop offset="100%" stop-color="#090b12"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+    <linearGradient id="pageGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#e2e8f0"/>
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full bleed dark canvas (iOS & PWA maskable apply corner masks automatically) -->
+  <rect width="512" height="512" fill="url(#bgGrad)"/>
+
+  <!-- Subtle radial glow behind book -->
+  <circle cx="256" cy="248" r="175" fill="#6366f1" opacity="0.14"/>
+
+  <!-- Comic Book Back Cover Shadow -->
+  <rect x="108" y="102" width="296" height="316" rx="28" fill="#05060a" opacity="0.55" transform="translate(8, 12)"/>
+
+  <!-- Open Manga / Comic Spread Frame -->
+  <rect x="96" y="104" width="320" height="304" rx="26" fill="url(#accentGrad)"/>
+
+  <!-- Left Page -->
+  <path d="M 114 122 L 246 122 Q 252 122 252 132 L 252 388 Q 252 390 246 390 L 114 390 Q 112 390 112 384 L 112 128 Q 112 122 114 122 Z" fill="url(#pageGrad)"/>
+
+  <!-- Right Page -->
+  <path d="M 266 122 L 398 122 Q 400 122 400 128 L 400 384 Q 400 390 398 390 L 266 390 Q 260 390 260 388 L 260 132 Q 260 122 266 122 Z" fill="url(#pageGrad)"/>
+
+  <!-- Center Spine Crease -->
+  <rect x="251" y="122" width="10" height="268" fill="#cbd5e1"/>
+  <rect x="255" y="122" width="2" height="268" fill="#64748b" opacity="0.55"/>
+
+  <!-- Comic Panels on Left Page -->
+  <rect x="128" y="142" width="108" height="86" rx="8" fill="#1e293b"/>
+  <!-- Diagonal speed lines / action star inside top-left panel -->
+  <polygon points="182,158 190,178 212,178 194,191 201,212 182,199 163,212 170,191 152,178 174,178" fill="url(#goldGrad)"/>
+
+  <rect x="128" y="242" width="108" height="58" rx="8" fill="#334155"/>
+  <rect x="128" y="314" width="108" height="58" rx="8" fill="#475569"/>
+
+  <!-- Comic Panels on Right Page -->
+  <rect x="276" y="142" width="108" height="128" rx="8" fill="#1e293b"/>
+  <!-- Speech bubble on right top panel -->
+  <ellipse cx="330" cy="196" rx="34" ry="26" fill="#f8fafc"/>
+  <polygon points="316,216 306,236 332,220" fill="#f8fafc"/>
+  <circle cx="318" cy="196" r="4" fill="#6366f1"/>
+  <circle cx="330" cy="196" r="4" fill="#6366f1"/>
+  <circle cx="342" cy="196" r="4" fill="#6366f1"/>
+
+  <rect x="276" y="284" width="48" height="88" rx="8" fill="#334155"/>
+  <rect x="336" y="284" width="48" height="88" rx="8" fill="#6366f1" opacity="0.85"/>
+
+  <!-- Bookmark Ribbon -->
+  <path d="M 358 104 L 386 104 L 386 164 L 372 150 L 358 164 Z" fill="url(#goldGrad)"/>
+</svg>

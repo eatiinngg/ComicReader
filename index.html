@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
+  <title>離線漫畫閱覽器</title>
+  <meta name="description" content="專為 iPhone Safari 優化的本機離線漫畫閱覽器 PWA">
+
+  <!-- iOS Safari PWA Full-Screen & Status Bar -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="漫畫閱覽器">
+  <meta name="theme-color" content="#0b0c10">
+  <meta name="format-detection" content="telephone=no">
+
+  <!-- App Icons & Manifest (relative paths for GitHub Pages / Netlify compatibility) -->
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+
+  <link rel="stylesheet" href="./style.css">
+  <!-- Stable JSZip via CDN (cached by Service Worker for offline use) -->
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" crossorigin="anonymous" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <!-- ====================================================================
+       BOOKSHELF VIEW
+       ==================================================================== -->
+  <div id="bookshelf-view" class="view">
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand">
+          <img class="brand-icon" src="./icons/icon.svg" alt="" width="34" height="34">
+          <div class="brand-text">
+            <h1 class="app-title">漫畫書櫃</h1>
+            <span id="offline-status" class="status-pill" aria-live="polite">本機離線模式</span>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button id="btn-storage" class="icon-btn" type="button" aria-label="儲存空間與快取管理" title="儲存空間與設定">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+              <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+              <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="bookshelf-main">
+      <!-- Import Action Panel -->
+      <section class="import-panel" aria-label="匯入漫畫">
+        <div class="import-actions">
+          <button id="btn-import-archive" class="action-btn action-btn-primary" type="button">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <span>匯入 ZIP / CBZ</span>
+          </button>
+
+          <button id="btn-import-folder" class="action-btn action-btn-secondary" type="button">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span>匯入資料夾</span>
+          </button>
+
+          <button id="btn-import-images" class="action-btn action-btn-secondary" type="button">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <circle cx="8.5" cy="8.5" r="1.5"></circle>
+              <polyline points="21 15 16 10 5 21"></polyline>
+            </svg>
+            <span>多選圖片</span>
+          </button>
+        </div>
+
+        <!-- Hidden file inputs:
+             1) Archive input omits restrictive accept so iOS Files app never grays out .cbz files;
+                JS checks extension + ZIP magic bytes.
+             2) Folder input uses webkitdirectory for unzipped directories.
+             3) Multi-image fallback for iOS versions where folder selection is unavailable. -->
+        <input id="input-archive" type="file" multiple hidden>
+        <input id="input-folder" type="file" webkitdirectory directory multiple hidden>
+        <input id="input-images" type="file" accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif" multiple hidden>
+
+        <div class="library-meta">
+          <span id="library-summary">共 0 本漫畫</span>
+          <span id="library-size" class="muted">本機佔用 0 MB</span>
+        </div>
+      </section>
+
+      <!-- iOS Install Hint Banner (hidden when already in standalone PWA mode) -->
+      <section id="ios-install-banner" class="ios-banner hidden" aria-label="加入主畫面提示">
+        <div class="ios-banner-content">
+          <div class="ios-banner-title">在 iPhone 上獲得全螢幕離線體驗</div>
+          <p class="ios-banner-desc">點擊 Safari 底部的「分享」圖示，再選擇「加入主畫面」，即可無網址列全螢幕且完全離線閱讀。</p>
+        </div>
+        <button id="btn-dismiss-banner" class="banner-close" type="button" aria-label="關閉提示">✕</button>
+      </section>
+
+      <!-- Bookshelf Grid -->
+      <section id="books-grid" class="books-grid" aria-label="書櫃列表"></section>
+
+      <!-- Empty State -->
+      <section id="empty-state" class="empty-state hidden">
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="64" height="64" fill="none">
+            <rect x="8" y="10" width="48" height="44" rx="8" fill="#181c2a" stroke="#313954" stroke-width="2"></rect>
+            <line x1="32" y1="12" x2="32" y2="52" stroke="#313954" stroke-width="2"></line>
+            <rect x="14" y="18" width="12" height="12" rx="2" fill="#6366f1" opacity="0.65"></rect>
+            <rect x="14" y="34" width="12" height="12" rx="2" fill="#334155"></rect>
+            <rect x="38" y="18" width="12" height="28" rx="2" fill="#252c42"></rect>
+          </svg>
+        </div>
+        <h2 class="empty-title">書櫃目前空空如也</h2>
+        <p class="empty-desc">
+          所有檔案皆直接儲存在您的裝置瀏覽器（IndexedDB）中，不上傳至任何伺服器。<br>
+          點擊上方按鈕從 iOS「檔案」App 匯入 <strong>.zip / .cbz</strong>、資料夾或多張圖片即可開始閱讀。
+        </p>
+      </section>
+    </main>
+  </div>
+
+  <!-- ====================================================================
+       COMIC READER VIEW
+       ==================================================================== -->
+  <div id="reader-view" class="view reader-view hidden" role="region" aria-label="漫畫閱讀器">
+    <!-- Top Immersive HUD Bar -->
+    <header id="reader-top-bar" class="reader-hud reader-top-bar">
+      <div class="reader-top-left">
+        <button id="btn-back" class="hud-btn" type="button" aria-label="返回書櫃">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          <span>書櫃</span>
+        </button>
+      </div>
+
+      <h2 id="reader-book-title" class="reader-title">書名</h2>
+
+      <div class="reader-top-right">
+        <button id="btn-toggle-direction" class="hud-chip" type="button" aria-label="切換翻頁方向">
+          日漫右翻
+        </button>
+        <button id="btn-toggle-mode" class="hud-chip hud-chip-accent" type="button" aria-label="切換閱讀模式">
+          單頁
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Reading Stage -->
+    <main id="reader-stage" class="reader-stage">
+      <!-- Single-Page Mode Container -->
+      <div id="single-stage" class="single-stage">
+        <div id="single-image-wrap" class="single-image-wrap">
+          <img id="single-page-img" class="single-page-img" alt="漫畫頁面" decoding="async">
+          <div id="single-loader" class="page-loader hidden" aria-hidden="true">
+            <span class="spinner"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Webtoon (Vertical Scroll) Mode Container -->
+      <div id="webtoon-stage" class="webtoon-stage hidden" aria-label="條漫垂直捲動區域"></div>
+    </main>
+
+    <!-- Bottom Immersive HUD Bar -->
+    <footer id="reader-bottom-bar" class="reader-hud reader-bottom-bar">
+      <div class="slider-meta">
+        <span id="reader-page-counter" class="page-counter">1 / 1</span>
+        <span id="reader-percent" class="page-percent">100%</span>
+      </div>
+
+      <div class="slider-controls">
+        <button id="btn-prev-step" class="hud-step-btn" type="button" aria-label="上一頁">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </button>
+
+        <div class="slider-track-wrap">
+          <input id="page-slider" class="page-slider" type="range" min="1" max="1" value="1" step="1" aria-label="頁碼進度滑桿">
+        </div>
+
+        <button id="btn-next-step" class="hud-step-btn" type="button" aria-label="下一頁">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6"></polyline>
+          </svg>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ====================================================================
+       MODALS & OVERLAYS
+       ==================================================================== -->
+  <!-- Import Progress Overlay -->
+  <div id="progress-overlay" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="progress-title">
+    <div class="modal-card progress-card">
+      <div class="progress-header">
+        <span class="spinner"></span>
+        <h3 id="progress-title" class="modal-title">正在匯入漫畫…</h3>
+      </div>
+      <p id="progress-detail" class="modal-desc">準備讀取檔案中…</p>
+      <div class="progress-bar-bg">
+        <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%"></div>
+      </div>
+      <div id="progress-percent" class="progress-percent">0%</div>
+    </div>
+  </div>
+
+  <!-- Multi-Image Book Title Modal -->
+  <div id="title-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="title-modal-heading">
+    <div class="modal-card">
+      <h3 id="title-modal-heading" class="modal-title">為這本漫畫命名</h3>
+      <p id="title-modal-sub" class="modal-desc">已選取多張圖片，請輸入書名：</p>
+      <input id="title-input" class="text-input" type="text" maxlength="100" placeholder="輸入漫畫名稱" autocomplete="off">
+      <div class="modal-actions">
+        <button id="btn-title-cancel" class="modal-btn modal-btn-ghost" type="button">取消</button>
+        <button id="btn-title-confirm" class="modal-btn modal-btn-primary" type="button">開始匯入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Storage & Cache Modal -->
+  <div id="storage-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="storage-modal-heading">
+    <div class="modal-card">
+      <div class="modal-head-row">
+        <h3 id="storage-modal-heading" class="modal-title">本機儲存與離線設定</h3>
+        <button id="btn-storage-close" class="banner-close" type="button" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="storage-stats">
+        <div class="stat-row">
+          <span class="stat-label">書櫃總本數</span>
+          <span id="stat-books" class="stat-value">0 本</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">已儲存總頁數</span>
+          <span id="stat-pages" class="stat-value">0 頁</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">漫畫檔案佔用</span>
+          <span id="stat-comics-size" class="stat-value">0 MB</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">瀏覽器配額估計</span>
+          <span id="stat-quota" class="stat-value">計算中…</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">離線 Service Worker</span>
+          <span id="stat-sw" class="stat-value">檢查中…</span>
+        </div>
+      </div>
+
+      <div class="storage-actions">
+        <button id="btn-clear-all-books" class="modal-btn modal-btn-danger" type="button">清除所有漫畫與進度</button>
+        <button id="btn-reset-sw-cache" class="modal-btn modal-btn-ghost" type="button">重置 App 離線快取</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-card">
+      <h3 id="confirm-title" class="modal-title">確認操作</h3>
+      <p id="confirm-message" class="modal-desc"></p>
+      <div class="modal-actions">
+        <button id="btn-confirm-cancel" class="modal-btn modal-btn-ghost" type="button">取消</button>
+        <button id="btn-confirm-ok" class="modal-btn modal-btn-danger" type="button">確認刪除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+</body>
+</html>
